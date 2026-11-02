@@ -24,3 +24,14 @@
  .card .symbol{grid-row:1 / 4;align-self:center;margin:0;font-size:25px}.card .rarity{font-size:9px}.card h3{font-size:15px;margin:3px 0}.card p{font-size:11px;line-height:1.5}
  .modal-grid{grid-template-columns:1fr}.item{min-height:64px;padding:10px}.summary-stats{grid-template-columns:repeat(2,1fr)}.summary-stats strong{font-size:20px}.actions{flex-wrap:wrap}.actions button{min-height:44px}
 }
+
+/* On a portrait-held phone, retain a wide game field and place controls below it. */
+body.handheld-portrait{--arena-height:56.25vw;--arena-top:max(76px,calc(50vh - 28.125vw - 100px))}
+@supports(height:100dvh){body.handheld-portrait{--arena-top:max(76px,calc(50dvh - 28.125vw - 100px))}}
+.handheld-portrait #app{background:radial-gradient(ellipse at 50% 32%,#263e30,#101d18 70%)}
+.handheld-portrait #game,.handheld-portrait #vignette{inset:auto 0 auto 0;top:var(--arena-top);height:var(--arena-height);width:100%;box-shadow:0 0 0 1px #78916c70,0 12px 40px #0008}
+.handheld-portrait #hud::before{content:'横向战场';position:absolute;top:calc(var(--arena-top) - 32px);left:16px;color:#bfd1ac;font-size:11px;font-weight:700;letter-spacing:.16em}
+.handheld-portrait .hud-top{top:calc(var(--arena-top) + 6px);left:8px;right:8px}
+.handheld-portrait .bottom-hud{top:calc(var(--arena-top) + var(--arena-height) + 10px);bottom:auto;left:16px;right:16px}
+.handheld-portrait #joystick{top:calc(var(--arena-top) + var(--arena-height) + 58px);bottom:auto;left:24px}
+.handheld-portrait #hud::after{content:'按住摇杆移动\A 武器会自动攻击';white-space:pre-line;position:absolute;top:calc(var(--arena-top) + var(--arena-height) + 78px);left:155px;right:18px;color:#a9bca7;font-size:12px;line-height:1.8}
