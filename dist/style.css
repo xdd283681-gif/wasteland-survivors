@@ -3,3 +3,24 @@
 .avatar img{display:block;width:100%;height:100%;object-fit:contain;transform:scale(1.25)}
 
 .card.rare{border-color:#75aabc}.card.rare .rarity{color:#a5d9eb}.card.legendary{border-color:#d6aa5f;background:#3b392b}.card.legendary .rarity{color:#f4ce7b}
+
+/* Phone portrait: keep navigation, controls and upgrade choices usable without rotation. */
+@media (max-width:600px) and (orientation:portrait){
+ .home-wrap{display:block;height:100%;overflow-y:auto;overscroll-behavior:contain;padding:0 20px}
+ header{height:58px}.brand{font-size:11px}.brand-mark{font-size:24px}
+ .home-main{display:flex;flex-direction:column;align-items:stretch;gap:24px;padding:36px 0 26px}
+ h1{font-size:clamp(50px,15vw,66px);margin:12px 0 5px}.english{font-size:9px;letter-spacing:.24em}
+ .hero p{font-size:13px;line-height:1.8;margin:18px 0}.hero-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .hero-actions .primary{grid-column:1 / -1;width:100%;min-height:52px}.hero-actions .secondary{min-width:0;min-height:46px}
+ .record{margin-top:22px}.select{padding:17px}.char{min-height:66px}.avatar{height:46px;width:46px}.char-info small{font-size:11px}
+ footer{padding:14px 0 20px;display:block;line-height:1.6;font-size:10px}footer span{display:block}footer span:last-child{text-align:left;margin-top:6px}
+ .hud-top{top:10px;left:10px;right:10px;grid-template-columns:minmax(100px,1fr) 90px 92px;gap:4px;align-items:start}
+ .hud-panel{padding:8px}.hud-meta{font-size:9px}.health-text{font-size:9px}.clock small{font-size:7px;letter-spacing:.08em}.clock strong{font-size:22px}.clock span{font-size:8px}
+ .hud-right .icon-btn{width:44px;height:44px;font-size:16px}.run-coins{padding:10px 5px;margin-left:1px;font-size:11px}
+ #weaponHud{display:flex;flex-wrap:wrap;justify-content:flex-end}.weapon-icon{width:30px;height:30px;font-size:15px;margin:4px 0 0 3px}
+ .bottom-hud{left:15px;right:15px;bottom:14px}.xp-label{font-size:10px}#joystick{left:20px;bottom:52px}
+ .overlay{padding:12px}.modal{width:100%;max-height:90vh;padding:18px}.modal-head{margin-bottom:14px}.modal-head h2{font-size:23px}.modal-head p{font-size:11px;line-height:1.5}
+ .cards{grid-template-columns:1fr;gap:8px}.card{min-height:88px;padding:11px;display:grid;grid-template-columns:38px 1fr;grid-template-rows:auto auto auto;column-gap:10px}
+ .card .symbol{grid-row:1 / 4;align-self:center;margin:0;font-size:25px}.card .rarity{font-size:9px}.card h3{font-size:15px;margin:3px 0}.card p{font-size:11px;line-height:1.5}
+ .modal-grid{grid-template-columns:1fr}.item{min-height:64px;padding:10px}.summary-stats{grid-template-columns:repeat(2,1fr)}.summary-stats strong{font-size:20px}.actions{flex-wrap:wrap}.actions button{min-height:44px}
+}
