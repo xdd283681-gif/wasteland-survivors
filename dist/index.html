@@ -6,10 +6,11 @@
       name="viewport"
       content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
     />
-    <meta name="theme-color" content="#111c1b" />
+    <meta name="theme-color" content="#171A19" />
     <title>荒野余烬 · 无尽生存</title>
-    <script type="module" crossorigin src="/assets/index-B2uj5iA3.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-Cv9ZalOg.css">
+    <script type="module" crossorigin src="/assets/index-BaM_GMyb.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/three-pCdqI81B.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-BriIStVz.css">
   </head>
   <body>
     <div id="app">
@@ -25,6 +26,7 @@
             <button class="icon-btn" id="openSettings" aria-label="设置">⚙</button>
           </header>
           <main class="home-main">
+            <div class="hero-block">
             <div class="hero">
               <div class="eyebrow"><span></span> 一场没有终点的旅程</div>
               <h1>荒野<span>余烬</span></h1>
@@ -49,6 +51,8 @@
                 </div>
               </div>
             </div>
+            <div id="menuCharPreview" class="char-preview" aria-hidden="true"></div>
+            </div>
             <aside class="select">
               <div class="section-label">
                 <span>选择幸存者</span><small>SELECT SURVIVOR</small>
@@ -72,6 +76,7 @@
         </div>
       </section>
       <section id="hud" class="hidden">
+        <canvas id="minimap" width="120" height="120" aria-label="小地图"></canvas>
         <div class="hud-top">
           <div class="hud-panel">
             <div class="hud-meta">

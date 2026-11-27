@@ -37,6 +37,8 @@ function holdSpawns(game: GameState) {
   game.reinforce = 99;
   game.eliteSpawn = 99;
   game.hazardSpawn = 99;
+  game.bossSpawn = 99;
+  game.bossSpawned = true;
 }
 
 function sealObstacles(game: GameState) {

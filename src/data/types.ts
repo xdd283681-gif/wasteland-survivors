@@ -1,4 +1,5 @@
 import type { CharacterId } from './characters.js';
+import type { MapId } from './maps.js';
 import type { ContractId } from './contracts.js';
 import type { PassiveId } from './passives.js';
 import type { WeaponId } from './weapons.js';
@@ -31,7 +32,7 @@ export type WeaponState = {
   timer: number;
 };
 
-export type EnemyType = 'grunt' | 'runner' | 'elite';
+export type EnemyType = 'grunt' | 'runner' | 'elite' | 'boss';
 
 export type Rarity = '普通' | '稀有' | '史诗' | '传说';
 
@@ -194,4 +195,10 @@ export type GameState = {
   autoLeft?: number;
   /** 最近一次升级选项（供 UI 展示） */
   upgradeOptions?: UpgradeChoice[];
+  /** 当前对局地图主题 */
+  mapId?: MapId;
+  /** 距首次 Boss 出现的剩余秒数 */
+  bossSpawn?: number;
+  /** 本局是否已刷新过 Boss */
+  bossSpawned?: boolean;
 };

@@ -9,5 +9,12 @@ export const ENEMY_CAP_BY_QUALITY: Record<Quality, number> = {
   high: 150,
 };
 
-export const SEEN_MONSTER_IDS = ['grunt', 'runner', 'elite'] as const;
+/** 同屏粒子上限。渲染切片与模拟生成都读这一档。 */
+export const PARTICLE_CAP_BY_QUALITY: Record<Quality, number> = {
+  low: 20,
+  medium: 40,
+  high: 80,
+};
+
+export const SEEN_MONSTER_IDS = ['grunt', 'runner', 'elite', 'boss'] as const;
 export type SeenMonsterId = (typeof SEEN_MONSTER_IDS)[number];

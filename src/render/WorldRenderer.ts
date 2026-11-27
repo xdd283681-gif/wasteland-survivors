@@ -1,10 +1,35 @@
 import * as THREE from 'three';
-import type { CharacterId } from '../data/characters.js';
+import { PARTICLE_CAP_BY_QUALITY } from '../core/Config.js';
 import type { Quality } from '../core/Config.js';
-import type { GameState } from '../data/types.js';
+import type { CharacterId } from '../data/characters.js';
+import { maps } from '../data/maps.js';
+import type { MapId, MapTheme } from '../data/maps.js';
+import type { Enemy, GameState } from '../data/types.js';
+import type { BossPhase } from '../data/enemies.js';
+import type { SimulationEnemy } from '../gameplay/Simulation.js';
+import { WeaponVfx } from '../effects/WeaponVfx.js';
+import type { KillBurstEvent } from '../effects/WeaponVfx.js';
+import {
+  cloneFromTemplate,
+  cloneGlb,
+  getCharacterTemplate,
+  getEnemyTemplate,
+  getWeaponTemplate,
+  preloadPlaceholderModels,
+} from '../engine/AssetManager.js';
+import { applyMapTheme } from '../engine/MapTheme.js';
+import { hitFlashStrength, syncAnimations } from '../engine/AnimationSystem.js';
+import type { AnimActor } from '../engine/AnimationSystem.js';
 import { axeCount } from '../gameplay/Simulation.js';
 
+export type { KillBurstEvent };
+
 type EntityMesh = THREE.Mesh;
+
+/** grunt + runner 共用的实例上限（与高画质同屏小怪上限一致） */
+const HORDE_CAP = 150;
+const MENU_CLEAR = 0x1b3028;
+const CHAIN_MAX_VERTS = 128;
 
 /** EVOLUTION_PLAN 色彩（程序网格 PBR，非贴图角色） */
 const PALETTE = {
@@ -20,6 +45,7 @@ const ENEMY_COLORS: Record<string, number> = {
   grunt: 0x657b61,
   runner: 0xb56f55,
   elite: 0x806154,
+  boss: PALETTE.ember,
 };
 
 const CHAR_COLORS: Record<CharacterId, number> = {
@@ -27,6 +53,12 @@ const CHAR_COLORS: Record<CharacterId, number> = {
   mage: 0x5a708b,
   ranger: 0x657953,
 };
+
+/** 占位角色约 1 单位宽，放大到与程序胶囊半径接近，失败时仍用胶囊 */
+const PLAYER_GLB_SCALE = 3.5;
+const MENU_GLB_SCALE = 3.2;
+/** 精英占位约 2.8 高，放大后接近程序圆柱 3.2×1.8 */
+const ELITE_GLB_SCALE = 2;
 
 export class WorldRenderer {
   private readonly renderer: THREE.WebGLRenderer;
@@ -37,65 +69,90 @@ export class WorldRenderer {
   private readonly ground: THREE.Mesh;
   private readonly menuOrbit = new THREE.Group();
   private menuMode = true;
+  private animGame: GameState | null = null;
   private menuAngle = 0;
   private lookX = 0;
   private lookY = 0;
   private selectedChar: CharacterId = 'warrior';
+  private quality: Quality;
+  private disposed = false;
+  private mapId: MapId = 'urban';
+  private mapTheme: MapTheme = maps.urban;
 
-  private readonly playerMesh: EntityMesh;
-  private readonly enemyMeshes = new Map<number, EntityMesh>();
+  private readonly playerAnchor = new THREE.Group();
+  private playerVisual: THREE.Object3D;
+  private lastPlayerChar: CharacterId | null = null;
+  private readonly gruntMesh: THREE.InstancedMesh;
+  private readonly runnerMesh: THREE.InstancedMesh;
+  private readonly hordeDummy = new THREE.Object3D();
+  private readonly hordeColor = new THREE.Color();
+  private readonly flashColor = new THREE.Color(0xfff4ea);
+  private readonly elitePool: THREE.Object3D[] = [];
+  private readonly bossPool: THREE.Object3D[] = [];
+  private eliteTemplate: THREE.Object3D | null = null;
+  private bossTemplate: THREE.Object3D | null = null;
+  private axesUseGlb = false;
+  private readonly optionalModelsReady: Promise<void>;
+  private previewCharId: CharacterId | null = null;
+  private previewUsesGlb = false;
   private readonly gemMeshes = new Map<number, EntityMesh>();
-  private readonly bulletMeshes = new Map<number, EntityMesh>();
   private readonly hazardMeshes = new Map<number, EntityMesh>();
+  private readonly weaponVfx: WeaponVfx;
   private readonly obstacleMeshes = new Map<string, EntityMesh>();
   private readonly dropMeshes = new Map<number, EntityMesh>();
   private readonly particleMeshes = new Map<number, EntityMesh>();
   private readonly tileMeshes = new Map<string, EntityMesh>();
   private readonly propMeshes = new Map<string, EntityMesh>();
   private readonly axeGroup = new THREE.Group();
-  private readonly axeBlades: THREE.Mesh[] = [];
+  private readonly axeBlades: THREE.Object3D[] = [];
   private auraRing: THREE.Mesh | null = null;
   private lastAuraScale = 0;
   private lastTileOrigin = '';
 
   private enemyGeom: THREE.CylinderGeometry;
   private gemGeom: THREE.OctahedronGeometry;
-  private bulletGeom: THREE.SphereGeometry;
   private hazardGeom: THREE.RingGeometry;
 
+  private readonly chainPositions = new Float32Array(CHAIN_MAX_VERTS * 3);
+  private readonly chainGeom = new THREE.BufferGeometry();
+  private readonly chainLine: THREE.Line;
+  private readonly chainTargets: Enemy[] = [];
+
   constructor(canvas: HTMLCanvasElement, quality: Quality) {
+    this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setClearColor(0x1b3028);
+    this.renderer.setClearColor(MENU_CLEAR);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x1b3028);
-    this.scene.fog = new THREE.Fog(0x1b3028, 40, 220);
+    this.scene.background = new THREE.Color(MENU_CLEAR);
+    this.scene.fog = new THREE.Fog(MENU_CLEAR, 40, 220);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     this.camera.position.set(0, 28, 22);
 
     const ambient = new THREE.AmbientLight(0x8aa89a, 0.45);
+    ambient.name = 'ambient';
     const sun = new THREE.DirectionalLight(0xfff0d0, 1.05);
+    sun.name = 'sun';
     sun.position.set(12, 24, 10);
     this.scene.add(ambient, sun);
 
     const groundMat = new THREE.MeshStandardMaterial({ color: 0x2a4a3a, roughness: 0.95 });
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), groundMat);
+    this.ground.name = 'ground';
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.position.y = -0.02;
     this.worldRoot.add(this.ground);
 
-    this.playerMesh = new THREE.Mesh(
-      new THREE.CapsuleGeometry(3.5, 5, 4, 8),
-      new THREE.MeshStandardMaterial({ color: CHAR_COLORS.warrior, roughness: 0.7 }),
-    );
-    this.playerMesh.position.y = 3.5;
-    this.worldRoot.add(this.playerMesh);
+    this.playerAnchor.name = 'player';
+    this.playerVisual = this.createProceduralPlayerMesh('warrior');
+    this.playerAnchor.add(this.playerVisual);
+    this.worldRoot.add(this.playerAnchor);
 
     this.axeGroup.position.y = 1.8;
     this.worldRoot.add(this.axeGroup);
-  for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 12; i++) {
       const blade = new THREE.Mesh(
         new THREE.BoxGeometry(0.35, 0.15, 1.4),
         new THREE.MeshStandardMaterial({
@@ -105,6 +162,8 @@ export class WorldRenderer {
           roughness: 0.55,
         }),
       );
+      blade.name = 'axe-blade';
+      blade.userData.disposeGeom = true;
       this.axeBlades.push(blade);
       this.axeGroup.add(blade);
     }
@@ -113,12 +172,165 @@ export class WorldRenderer {
 
     this.enemyGeom = new THREE.CylinderGeometry(1, 1.2, 3.2, 8);
     this.gemGeom = new THREE.OctahedronGeometry(1.2, 0);
-    this.bulletGeom = new THREE.SphereGeometry(0.55, 6, 6);
     this.hazardGeom = new THREE.RingGeometry(2.5, 5, 24);
+    this.weaponVfx = new WeaponVfx(this.worldRoot, quality);
 
+    this.gruntMesh = this.makeHorde(ENEMY_COLORS.grunt);
+    this.runnerMesh = this.makeHorde(ENEMY_COLORS.runner);
+
+    const chainAttr = new THREE.BufferAttribute(this.chainPositions, 3);
+    chainAttr.setUsage(THREE.DynamicDrawUsage);
+    this.chainGeom.setAttribute('position', chainAttr);
+    this.chainGeom.setDrawRange(0, 0);
+    this.chainLine = new THREE.Line(
+      this.chainGeom,
+      new THREE.LineBasicMaterial({ color: 0xb9e9ff, transparent: true, opacity: 0.92 }),
+    );
+    this.chainLine.frustumCulled = false;
+    this.chainLine.visible = false;
+    this.worldRoot.add(this.chainLine);
+
+    this.optionalModelsReady = this.loadOptionalModels();
     this.scene.add(this.worldRoot, this.menuRoot);
     this.buildMenuScene();
     this.setMenuMode(true);
+  }
+
+  whenOptionalModelsLoaded(): Promise<void> {
+    return this.optionalModelsReady;
+  }
+
+  private makeHorde(tint: number): THREE.InstancedMesh {
+    const geom = new THREE.CylinderGeometry(1, 1.2, 3.2, 8);
+    geom.userData.disposeGeom = true;
+    const mesh = new THREE.InstancedMesh(
+      geom,
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 }),
+      HORDE_CAP,
+    );
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(HORDE_CAP * 3), 3);
+    mesh.userData.animBaseY = new Float32Array(HORDE_CAP);
+    const color = new THREE.Color(tint);
+    for (let i = 0; i < HORDE_CAP; i++) mesh.setColorAt(i, color);
+    this.worldRoot.add(mesh);
+    return mesh;
+  }
+
+  /** 预加载占位 GLB；失败则保留程序几何 */
+  private async loadOptionalModels(): Promise<void> {
+    await preloadPlaceholderModels();
+    if (this.disposed) return;
+
+    const grunt = getEnemyTemplate('grunt');
+    if (grunt) this.swapHordeGeometry(this.gruntMesh, grunt);
+
+    const runner = getEnemyTemplate('runner');
+    if (runner) this.swapHordeGeometry(this.runnerMesh, runner);
+
+    const elite = getEnemyTemplate('elite');
+    if (elite) this.adoptTemplate('elite', elite);
+
+    const boss = getEnemyTemplate('boss');
+    if (boss) this.adoptTemplate('boss', boss);
+
+    const axe = getWeaponTemplate('axe');
+    if (axe) this.adoptAxes(axe);
+
+    this.applyPlayerVisual(this.selectedChar);
+    this.setPreviewCharacter(this.selectedChar);
+  }
+
+  private createProceduralPlayerMesh(id: CharacterId): THREE.Mesh {
+    const mesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(3.5, 5, 4, 8),
+      new THREE.MeshStandardMaterial({ color: CHAR_COLORS[id], roughness: 0.7 }),
+    );
+    mesh.userData.procedural = true;
+    mesh.userData.disposeGeom = true;
+    return mesh;
+  }
+
+  private applyPlayerVisual(id: CharacterId): void {
+    const template = getCharacterTemplate(id);
+    const next = template ? cloneFromTemplate(template) : this.createProceduralPlayerMesh(id);
+    if (template) {
+      next.scale.setScalar(PLAYER_GLB_SCALE);
+      next.userData.procedural = false;
+    }
+    this.replacePlayerVisual(next);
+    this.lastPlayerChar = id;
+  }
+
+  private replacePlayerVisual(next: THREE.Object3D): void {
+    this.playerAnchor.remove(this.playerVisual);
+    this.disposePlayerSubtree(this.playerVisual);
+    this.playerVisual = next;
+    this.playerAnchor.add(this.playerVisual);
+  }
+
+  private disposePlayerSubtree(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) material.dispose();
+      if (child.userData.disposeGeom === true) child.geometry.dispose();
+    });
+  }
+
+  private swapHordeGeometry(target: THREE.InstancedMesh, root: THREE.Object3D): void {
+    let geometry: THREE.BufferGeometry | null = null;
+    root.traverse((child) => {
+      if (!geometry && child instanceof THREE.Mesh) geometry = child.geometry;
+    });
+    if (!geometry) {
+      this.releaseUnused(root);
+      return;
+    }
+    const previous = target.geometry;
+    target.geometry = geometry;
+    if (previous !== geometry && previous.userData.disposeGeom === true) previous.dispose();
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) material.dispose();
+      if (child.geometry !== geometry) child.geometry.dispose();
+    });
+  }
+
+  private adoptTemplate(kind: 'elite' | 'boss', root: THREE.Object3D): void {
+    if (kind === 'elite') {
+      this.eliteTemplate = root;
+      this.dropPool(this.elitePool);
+    } else {
+      this.bossTemplate = root;
+      this.dropPool(this.bossPool);
+    }
+  }
+
+  /** 回旋斧占位：12 份 clone 替换程序 Box，几何与模板共享 */
+  private adoptAxes(template: THREE.Object3D): void {
+    for (const blade of this.axeBlades) {
+      blade.parent?.remove(blade);
+      this.disposePlayerSubtree(blade);
+    }
+    this.axeBlades.length = 0;
+    for (let i = 0; i < 12; i++) {
+      const axe = cloneFromTemplate(template);
+      this.axeGroup.add(axe);
+      this.axeBlades.push(axe);
+    }
+    this.axesUseGlb = true;
+  }
+
+  private releaseUnused(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.geometry.dispose();
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const material of materials) material.dispose();
+    });
   }
 
   /** TEMP 模块化废土道具（Box 组合车、路障、集装箱） */
@@ -160,23 +372,131 @@ export class WorldRenderer {
         this.menuOrbit.add(bush);
       }
     }
-    const centerpiece = new THREE.Mesh(
-      new THREE.TorusKnotGeometry(3.5, 0.8, 100, 12),
-      new THREE.MeshStandardMaterial({ color: PALETTE.ember, metalness: 0.15, roughness: 0.72, emissive: 0x331500 }),
-    );
-    centerpiece.position.y = 4;
-    this.menuOrbit.add(centerpiece);
+    this.menuPreview = new THREE.Group();
+    this.menuPreview.position.y = 0;
+    this.menuOrbit.add(this.menuPreview);
+    this.setPreviewCharacter(this.selectedChar);
     this.menuRoot.add(this.menuOrbit);
+  }
+
+  private menuPreview: THREE.Group | null = null;
+
+  private createMenuPlate(): THREE.Mesh {
+    const plate = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.6, 0.35, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x2a2e2c,
+        emissive: PALETTE.ember,
+        emissiveIntensity: 0.35,
+        roughness: 0.5,
+        metalness: 0.28,
+      }),
+    );
+    plate.position.y = 0.2;
+    plate.userData.disposeGeom = true;
+    return plate;
+  }
+
+  /** 主菜单 orbit 中心展示所选角色。无骨骼时由 AnimationSystem 做 idle 旋转。 */
+  setPreviewCharacter(id: CharacterId): void {
+    const wantGlb = getCharacterTemplate(id) != null;
+    if (this.previewCharId === id && this.previewUsesGlb === wantGlb) return;
+
+    this.selectedChar = id;
+    const root = this.menuPreview;
+    if (!root) return;
+    while (root.children.length > 0) {
+      const child = root.children[0]!;
+      root.remove(child);
+      child.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (obj.userData.disposeGeom === true) obj.geometry.dispose();
+        const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const material of materials) material.dispose();
+      });
+    }
+    const glb = wantGlb ? cloneGlb(`/assets/models/characters/${id}.glb`) : null;
+    if (glb) {
+      glb.scale.setScalar(MENU_GLB_SCALE);
+      glb.position.y = 0.38;
+      root.add(glb, this.createMenuPlate());
+      this.previewCharId = id;
+      this.previewUsesGlb = true;
+      return;
+    }
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(3.2, 5.2, 5, 10),
+      new THREE.MeshStandardMaterial({
+        color: CHAR_COLORS[id],
+        roughness: 0.62,
+        metalness: 0.12,
+        emissive: PALETTE.ember,
+        emissiveIntensity: 0.22,
+      }),
+    );
+    body.position.y = 4.2;
+    body.userData.disposeGeom = true;
+    group.add(body);
+    const plate = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.6, 0.35, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x2a2e2c,
+        emissive: PALETTE.ember,
+        emissiveIntensity: 0.35,
+        roughness: 0.5,
+        metalness: 0.28,
+      }),
+    );
+    plate.position.y = 0.2;
+    plate.userData.disposeGeom = true;
+    group.add(plate);
+    const accent =
+      id === 'warrior'
+        ? new THREE.Mesh(
+            new THREE.BoxGeometry(0.5, 2.8, 0.2),
+            new THREE.MeshStandardMaterial({ color: PALETTE.ember, emissive: PALETTE.ember, emissiveIntensity: 0.5 }),
+          )
+        : id === 'mage'
+          ? new THREE.Mesh(
+              new THREE.OctahedronGeometry(0.9, 0),
+              new THREE.MeshStandardMaterial({ color: PALETTE.energy, emissive: PALETTE.energy, emissiveIntensity: 0.55 }),
+            )
+          : new THREE.Mesh(
+              new THREE.ConeGeometry(0.45, 2.2, 4),
+              new THREE.MeshStandardMaterial({ color: PALETTE.military, emissive: 0x334422, emissiveIntensity: 0.3 }),
+            );
+    accent.position.set(id === 'warrior' ? 1.8 : 0, 5.2, id === 'warrior' ? 0.6 : 1.2);
+    if (id === 'ranger') accent.rotation.z = Math.PI / 2;
+    accent.userData.disposeGeom = true;
+    group.add(accent);
+    root.add(group);
+    this.previewCharId = id;
+    this.previewUsesGlb = false;
   }
 
   setMenuMode(enabled: boolean): void {
     this.menuMode = enabled;
     this.worldRoot.visible = !enabled;
     this.menuRoot.visible = enabled;
-    if (enabled) this.clearDynamicMeshes();
+    if (enabled) {
+      this.animGame = null;
+      this.clearDynamicMeshes();
+      this.scene.background = new THREE.Color(MENU_CLEAR);
+      this.scene.fog = new THREE.Fog(MENU_CLEAR, 40, 220);
+    }
+  }
+
+  setMap(mapId: MapId): void {
+    this.mapId = maps[mapId] ? mapId : 'urban';
+    this.mapTheme = maps[this.mapId];
+    applyMapTheme(this.scene, this.mapId, maps);
+    this.recolorEnvironment();
   }
 
   setQuality(quality: Quality): void {
+    this.quality = quality;
+    this.weaponVfx.setQuality(quality);
     this.renderer.setPixelRatio(quality === 'low' ? 1 : Math.min(window.devicePixelRatio, 2));
   }
 
@@ -188,38 +508,35 @@ export class WorldRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  sync(game: GameState | null, selectedChar: CharacterId): void {
+  sync(game: GameState | null, selectedChar: CharacterId, killBursts: KillBurstEvent[] = []): void {
     this.selectedChar = selectedChar;
-    if (!game) return;
+    if (!game) {
+      this.animGame = null;
+      return;
+    }
+    this.animGame = game;
 
-    const playerMat = this.playerMesh.material as THREE.MeshStandardMaterial;
-    playerMat.color.setHex(CHAR_COLORS[selectedChar]);
-    this.playerMesh.position.set(game.x, 3.5, game.y);
-    this.playerMesh.visible = !(game.inv > 0 && Math.floor(game.inv * 12) % 2 === 1);
+    if (this.lastPlayerChar !== selectedChar) this.applyPlayerVisual(selectedChar);
+    else if (
+      this.playerVisual.userData.procedural === true &&
+      this.playerVisual instanceof THREE.Mesh &&
+      this.playerVisual.material instanceof THREE.MeshStandardMaterial
+    ) {
+      this.playerVisual.material.color.setHex(CHAR_COLORS[selectedChar]);
+    }
+    const proceduralPlayer = this.playerVisual.userData.procedural === true;
+    this.playerAnchor.position.set(game.x, proceduralPlayer ? 3.5 : 0, game.y);
+    this.tagAnimRoot(this.playerAnchor, 0);
+    this.playerVisual.visible = !(game.inv > 0 && Math.floor(game.inv * 12) % 2 === 1);
 
     this.updateGroundTiles(game.x, game.y);
     this.updateScatterProps(game.x, game.y);
     this.syncRotatingAxes(game);
     this.syncAuraRing(game);
-
-    this.syncCollection(
-      game.enemies,
-      this.enemyMeshes,
-      (enemy, mesh) => {
-        mesh.position.set(enemy.x, enemy.type === 'elite' ? 4.5 : 3, enemy.y);
-        const scale = enemy.type === 'elite' ? 1.8 : enemy.type === 'runner' ? 0.85 : 1;
-        mesh.scale.setScalar(scale);
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.color.setHex(ENEMY_COLORS[enemy.type] ?? 0x888888);
-        mat.emissive.setScalar(enemy.hit > 0 ? 0.35 : 0);
-      },
-      () =>
-        new THREE.Mesh(
-          this.enemyGeom,
-          new THREE.MeshStandardMaterial({ color: 0x657b61, roughness: 0.8 }),
-        ),
-      (enemy) => enemy.dead,
-    );
+    this.syncHorde(game.enemies, game.t);
+    this.syncSpecial(game.enemies, 'elite', this.elitePool);
+    this.syncSpecial(game.enemies, 'boss', this.bossPool);
+    this.syncChainLightning(game);
 
     this.syncCollection(
       game.gems,
@@ -237,19 +554,7 @@ export class WorldRenderer {
       (gem) => gem.life <= 0,
     );
 
-    this.syncCollection(
-      game.bullets,
-      this.bulletMeshes,
-      (bullet, mesh) => {
-        mesh.position.set(bullet.x, 2.2, bullet.y);
-      },
-      () =>
-        new THREE.Mesh(
-          this.bulletGeom,
-          new THREE.MeshStandardMaterial({ color: 0xb1dff2, emissive: 0x224455 }),
-        ),
-      (bullet) => bullet.life <= 0,
-    );
+    this.weaponVfx.sync(game, killBursts);
 
     this.syncCollection(
       game.hazards,
@@ -289,7 +594,7 @@ export class WorldRenderer {
       (drop) => drop.life <= 0,
     );
 
-    const particleCap = 40;
+    const particleCap = PARTICLE_CAP_BY_QUALITY[this.quality];
     this.syncCollection(
       game.particles.slice(0, particleCap),
       this.particleMeshes,
@@ -333,6 +638,242 @@ export class WorldRenderer {
     this.lookY = game.y;
   }
 
+  private syncHorde(enemies: Enemy[], time: number): void {
+    let gruntCount = 0;
+    let runnerCount = 0;
+    let used = 0;
+    for (const enemy of enemies) {
+      if (enemy.dead || used >= HORDE_CAP) continue;
+      if (enemy.type === 'grunt') {
+        this.placeInstance(this.gruntMesh, gruntCount, enemy, 3, 1, ENEMY_COLORS.grunt, time);
+        gruntCount += 1;
+        used += 1;
+      } else if (enemy.type === 'runner') {
+        this.placeInstance(this.runnerMesh, runnerCount, enemy, 3, 0.85, ENEMY_COLORS.runner, time);
+        runnerCount += 1;
+        used += 1;
+      }
+    }
+    this.gruntMesh.count = gruntCount;
+    this.runnerMesh.count = runnerCount;
+    this.gruntMesh.instanceMatrix.needsUpdate = true;
+    this.runnerMesh.instanceMatrix.needsUpdate = true;
+    if (this.gruntMesh.instanceColor) this.gruntMesh.instanceColor.needsUpdate = true;
+    if (this.runnerMesh.instanceColor) this.runnerMesh.instanceColor.needsUpdate = true;
+  }
+
+  private placeInstance(
+    mesh: THREE.InstancedMesh,
+    index: number,
+    enemy: Enemy,
+    y: number,
+    scale: number,
+    color: number,
+    time: number,
+  ): void {
+    this.hordeDummy.position.set(enemy.x, y, enemy.y);
+    this.hordeDummy.rotation.set(0, 0, 0);
+    this.hordeDummy.scale.setScalar(scale);
+    this.hordeDummy.updateMatrix();
+    mesh.setMatrixAt(index, this.hordeDummy.matrix);
+    const bases = mesh.userData.animBaseY;
+    if (bases instanceof Float32Array) bases[index] = y;
+    this.hordeColor.setHex(color);
+    if (enemy.hit > 0) this.hordeColor.lerp(this.flashColor, hitFlashStrength(time, index));
+    mesh.setColorAt(index, this.hordeColor);
+  }
+
+  private syncSpecial(enemies: Enemy[], type: 'elite' | 'boss', pool: THREE.Object3D[]): void {
+    let n = 0;
+    for (const enemy of enemies) {
+      if (enemy.dead || enemy.type !== type) continue;
+      let mesh = pool[n];
+      if (!mesh) {
+        mesh = type === 'boss' ? this.createBossMesh() : this.createEliteMesh();
+        mesh.userData.kind = type;
+        this.worldRoot.add(mesh);
+        pool[n] = mesh;
+      }
+      mesh.visible = true;
+      if (type === 'boss') {
+        mesh.position.set(enemy.x, 0, enemy.y);
+        const phase = ((enemy as SimulationEnemy).phase ?? 1) as BossPhase;
+        mesh.scale.setScalar(phase === 3 ? 1.68 : phase === 2 ? 1.58 : 1.5);
+        this.tagAnimRoot(mesh, enemy.hit, phase);
+        this.applyBossPhaseVisual(mesh, phase, enemy.hit > 0);
+      } else {
+        const procedural = mesh.userData.procedural === true;
+        mesh.position.set(enemy.x, procedural ? 4.5 : 0, enemy.y);
+        mesh.scale.setScalar(procedural ? 1.8 : ELITE_GLB_SCALE);
+        this.tagAnimRoot(mesh, enemy.hit);
+        if (procedural && mesh instanceof THREE.Mesh && mesh.material instanceof THREE.MeshStandardMaterial) {
+          mesh.material.color.setHex(ENEMY_COLORS.elite);
+        }
+      }
+      this.applyHit(mesh, enemy.hit > 0, type);
+      n += 1;
+    }
+    for (let i = n; i < pool.length; i++) pool[i].visible = false;
+  }
+
+  private createEliteMesh(): THREE.Object3D {
+    if (this.eliteTemplate) {
+      const mesh = cloneFromTemplate(this.eliteTemplate);
+      mesh.scale.setScalar(ELITE_GLB_SCALE);
+      mesh.userData.procedural = false;
+      return mesh;
+    }
+    const mesh = new THREE.Mesh(
+      this.enemyGeom,
+      new THREE.MeshStandardMaterial({ color: ENEMY_COLORS.elite, roughness: 0.8 }),
+    );
+    mesh.userData.procedural = true;
+    return mesh;
+  }
+
+  /** 程序 Boss：大胶囊身体 + 肩部圆环，余烬橙自发光 */
+  private createBossMesh(): THREE.Object3D {
+    if (this.bossTemplate) {
+      const mesh = cloneFromTemplate(this.bossTemplate);
+      mesh.userData.procedural = false;
+      return mesh;
+    }
+    const group = new THREE.Group();
+    group.userData.procedural = true;
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(2.4, 5.5, 6, 12),
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.ember,
+        emissive: PALETTE.ember,
+        emissiveIntensity: 0.5,
+        roughness: 0.46,
+        metalness: 0.22,
+      }),
+    );
+    body.name = 'boss-body';
+    body.position.y = 5.15;
+    body.userData.disposeGeom = true;
+    const shoulder = new THREE.Mesh(
+      new THREE.TorusGeometry(3.15, 0.46, 8, 18),
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.ember,
+        emissive: PALETTE.ember,
+        emissiveIntensity: 0.85,
+        roughness: 0.32,
+        metalness: 0.4,
+      }),
+    );
+    shoulder.name = 'boss-shoulder';
+    shoulder.rotation.x = Math.PI / 2;
+    shoulder.position.y = 6.7;
+    shoulder.userData.disposeGeom = true;
+    group.add(body, shoulder);
+    return group;
+  }
+
+  private applyBossPhaseVisual(obj: THREE.Object3D, phase: BossPhase, hit: boolean): void {
+    const procedural = obj.userData.procedural === true;
+    const pulse = phase === 3 ? 1.15 : phase === 2 ? 0.72 : 0.5;
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshStandardMaterial)) return;
+      if (!procedural) return;
+      const mat = child.material;
+      mat.emissive.setHex(PALETTE.ember);
+      const shoulder = child.name === 'boss-shoulder';
+      const base = shoulder ? 0.85 : pulse;
+      mat.emissiveIntensity = hit ? 1.35 : phase === 3 ? base + 0.35 : base;
+      if (phase === 3 && !hit) {
+        mat.color.setHex(0xff8f45);
+      } else {
+        mat.color.setHex(PALETTE.ember);
+      }
+    });
+  }
+
+  private applyHit(obj: THREE.Object3D, hit: boolean, kind: 'elite' | 'boss'): void {
+    const procedural = obj.userData.procedural === true;
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshStandardMaterial)) return;
+      const mat = child.material;
+      if (kind === 'boss' && procedural) {
+        mat.emissive.setHex(PALETTE.ember);
+        mat.emissiveIntensity = hit ? 1.2 : child.name === 'boss-shoulder' ? 0.85 : 0.5;
+        return;
+      }
+      if (mat.userData.baseIntensity === undefined) mat.userData.baseIntensity = mat.emissiveIntensity;
+      if (typeof mat.userData.baseEmHex !== 'number') mat.userData.baseEmHex = mat.emissive.getHex();
+      const base = Number(mat.userData.baseIntensity);
+      mat.emissiveIntensity = hit ? Math.max(0.45, base + 0.4) : base;
+      if (kind === 'elite' && procedural) mat.emissive.setHex(hit ? 0xccb5a4 : 0x000000);
+      else if (!hit) mat.emissive.setHex(Number(mat.userData.baseEmHex));
+    });
+  }
+
+  /** chain 武器：按射程把敌人串成折线闪电，每帧改 BufferGeometry */
+  private syncChainLightning(game: GameState): void {
+    const weapon = game.weapons.chain;
+    if (!weapon) {
+      this.chainGeom.setDrawRange(0, 0);
+      this.chainLine.visible = false;
+      return;
+    }
+    const range = 280 * game.area;
+    const maxTargets = 3 + Math.floor(weapon.level / 2) + (weapon.evolved ? 3 : 0);
+    const targets = this.chainTargets;
+    targets.length = 0;
+    const rangeSq = range * range;
+    for (const enemy of game.enemies) {
+      if (enemy.dead) continue;
+      const dx = enemy.x - game.x;
+      const dy = enemy.y - game.y;
+      if (dx * dx + dy * dy < rangeSq) targets.push(enemy);
+    }
+    targets.sort((a, b) => {
+      const da = (a.x - game.x) ** 2 + (a.y - game.y) ** 2;
+      const db = (b.x - game.x) ** 2 + (b.y - game.y) ** 2;
+      return da - db;
+    });
+    if (targets.length > maxTargets) targets.length = maxTargets;
+    if (targets.length < 2) {
+      this.chainGeom.setDrawRange(0, 0);
+      this.chainLine.visible = false;
+      return;
+    }
+
+    const steps = 4;
+    let count = 0;
+    for (let i = 0; i < targets.length - 1 && count < CHAIN_MAX_VERTS; i++) {
+      const a = targets[i];
+      const b = targets[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.y - a.y;
+      const len = Math.hypot(dx, dz) || 1;
+      const px = -dz / len;
+      const pz = dx / len;
+      for (let s = 0; s <= steps && count < CHAIN_MAX_VERTS; s++) {
+        const t = s / steps;
+        let x = a.x + dx * t;
+        let z = a.y + dz * t;
+        let y = 2.6;
+        if (s !== 0 && s !== steps) {
+          const jag = Math.sin(game.t * 48 + i * 3.1 + s * 1.7) * Math.min(2.2, len * 0.18);
+          x += px * jag;
+          z += pz * jag;
+          y += Math.cos(game.t * 36 + s * 2) * 0.45;
+        }
+        const o = count * 3;
+        this.chainPositions[o] = x;
+        this.chainPositions[o + 1] = y;
+        this.chainPositions[o + 2] = z;
+        count += 1;
+      }
+    }
+    const attr = this.chainGeom.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+    this.chainGeom.setDrawRange(0, count);
+    this.chainLine.visible = count >= 2;
+  }
+
   private updateGroundTiles(px: number, py: number): void {
     const size = 80;
     const originKey = `${Math.floor(px / (size * 4))},${Math.floor(py / (size * 4))}`;
@@ -347,10 +888,9 @@ export class WorldRenderer {
         needed.add(key);
         if (this.tileMeshes.has(key)) continue;
         const seed = Math.abs(Math.sin(tx * 127.1 + ty * 311.7) * 43758.5) % 1;
-        const color = seed > 0.5 ? 0x2b4335 : 0x283f32;
         const tile = new THREE.Mesh(
           new THREE.PlaneGeometry(size - 1, size - 1),
-          new THREE.MeshStandardMaterial({ color, roughness: 0.96 }),
+          new THREE.MeshStandardMaterial({ color: this.tileColor(tx, ty), roughness: 0.96 }),
         );
         tile.rotation.x = -Math.PI / 2;
         tile.position.set(tx * size + size / 2, 0.01, ty * size + size / 2);
@@ -359,8 +899,9 @@ export class WorldRenderer {
         if (seed > 0.72) {
           const bush = new THREE.Mesh(
             new THREE.ConeGeometry(1.2 + seed * 2, 2 + seed, 5),
-            new THREE.MeshStandardMaterial({ color: PALETTE.military, roughness: 0.85 }),
+            new THREE.MeshStandardMaterial({ color: this.mapTheme.palette.military, roughness: 0.85 }),
           );
+          bush.userData.role = 'bush';
           bush.position.set(tile.position.x + (seed - 0.5) * 30, 1, tile.position.z + (seed * 0.7 - 0.3) * 30);
           const pk = `b${key}`;
           this.propMeshes.set(pk, bush);
@@ -382,6 +923,24 @@ export class WorldRenderer {
     }
   }
 
+  private tileColor(tx: number, ty: number): number {
+    const seed = Math.abs(Math.sin(tx * 127.1 + ty * 311.7) * 43758.5) % 1;
+    return seed > 0.5 ? this.mapTheme.ground : this.mapTheme.palette.cement;
+  }
+
+  private recolorEnvironment(): void {
+    for (const [key, mesh] of this.tileMeshes) {
+      const [sx, sy] = key.split(',');
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      mat.color.setHex(this.tileColor(Number(sx), Number(sy)));
+    }
+    for (const mesh of this.propMeshes.values()) {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mesh.userData.role === 'bush') mat.color.setHex(this.mapTheme.palette.military);
+      else if (mesh.userData.role === 'wreck') mat.color.setHex(this.mapTheme.palette.rust);
+    }
+  }
+
   private updateScatterProps(px: number, py: number): void {
     for (let i = 0; i < 6; i++) {
       const gx = Math.floor((px + (i - 3) * 120) / 400);
@@ -389,16 +948,30 @@ export class WorldRenderer {
       const key = `p${gx},${gy}`;
       if (this.propMeshes.has(key)) continue;
       const seed = Math.abs(Math.sin(gx * 127.1 + gy * 311.7) * 43758.5453) % 1;
-      if (seed < 0.62) continue;
+      if (seed < 1 - this.mapTheme.propDensity) continue;
       const wreck = new THREE.Mesh(
         new THREE.BoxGeometry(3 + seed, 1.2, 1.6),
-        new THREE.MeshStandardMaterial({ color: PALETTE.rust, roughness: 0.9 }),
+        new THREE.MeshStandardMaterial({ color: this.mapTheme.palette.rust, roughness: 0.9 }),
       );
+      wreck.userData.role = 'wreck';
       wreck.position.set(gx * 400 + 100 + seed * 190, 0.65, gy * 400 + 100 + (seed * 137) % 190);
       wreck.rotation.y = seed * Math.PI;
       this.propMeshes.set(key, wreck);
       this.worldRoot.add(wreck);
     }
+  }
+
+  private tintAxe(blade: THREE.Object3D, evolved: boolean): void {
+    const hex = evolved ? 0x663300 : 0x221100;
+    if (blade instanceof THREE.Mesh && blade.material instanceof THREE.MeshStandardMaterial) {
+      blade.material.emissive.setHex(hex);
+      return;
+    }
+    blade.traverse((child) => {
+      if (child.name !== 'head') return;
+      if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshStandardMaterial)) return;
+      child.material.emissive.setHex(hex);
+    });
   }
 
   private syncRotatingAxes(game: GameState): void {
@@ -417,10 +990,9 @@ export class WorldRenderer {
       blade.visible = active;
       if (!active) continue;
       const a = game.t * 2.3 + (i * Math.PI * 2) / count;
-      blade.position.set(Math.cos(a) * radius, 1.5, Math.sin(a) * radius);
+      blade.position.set(Math.cos(a) * radius, this.axesUseGlb ? 1.05 : 1.5, Math.sin(a) * radius);
       blade.rotation.y = a + game.t * 3;
-      const mat = blade.material as THREE.MeshStandardMaterial;
-      mat.emissive.setHex(weapon.evolved ? 0x663300 : 0x221100);
+      this.tintAxe(blade, weapon.evolved);
     }
   }
 
@@ -479,16 +1051,102 @@ export class WorldRenderer {
     }
   }
 
+  private dropPool(pool: THREE.Object3D[]): void {
+    for (const mesh of pool) this.disposeVisual(mesh);
+    pool.length = 0;
+  }
+
+  private disposeVisual(obj: THREE.Object3D): void {
+    this.worldRoot.remove(obj);
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) material.dispose();
+      if (child.userData.disposeGeom === true) child.geometry.dispose();
+    });
+  }
+
   private clearDynamicMeshes(): void {
-    for (const pool of [this.enemyMeshes, this.gemMeshes, this.bulletMeshes, this.hazardMeshes, this.dropMeshes, this.particleMeshes]) {
+    this.weaponVfx.clear();
+    for (const pool of [this.gemMeshes, this.hazardMeshes, this.dropMeshes, this.particleMeshes]) {
       for (const mesh of pool.values()) this.worldRoot.remove(mesh);
       pool.clear();
     }
     for (const mesh of this.obstacleMeshes.values()) this.worldRoot.remove(mesh);
     this.obstacleMeshes.clear();
+    this.dropPool(this.elitePool);
+    this.dropPool(this.bossPool);
+    this.gruntMesh.count = 0;
+    this.runnerMesh.count = 0;
+    this.chainGeom.setDrawRange(0, 0);
+    this.chainLine.visible = false;
+  }
+
+  /** 逻辑高度，供程序 bob 在同步写回坐标之后叠加，避免逐帧累加 */
+  private tagAnimRoot(mesh: THREE.Object3D, hit: number, phase?: number): void {
+    mesh.userData.animBaseY = mesh.position.y;
+    mesh.userData.animHit = hit;
+    if (phase !== undefined) mesh.userData.animPhase = phase;
+    if (typeof mesh.userData.animBaseYaw !== 'number') mesh.userData.animBaseYaw = mesh.rotation.y;
+  }
+
+  private applyAnimations(dt: number): void {
+    if (this.menuMode) {
+      const actors: AnimActor[] = [];
+      if (this.menuPreview) {
+        actors.push({
+          object: this.menuPreview,
+          clipRoot: this.menuPreview.children[0] ?? this.menuPreview,
+          preview: true,
+          seed: 0.35,
+        });
+      }
+      syncAnimations(null, dt, { actors });
+      return;
+    }
+
+    const actors: AnimActor[] = [
+      {
+        object: this.playerAnchor,
+        clipRoot: this.playerVisual,
+        moving: this.animGame?.moving === true,
+        seed: 0.2,
+      },
+    ];
+    for (let i = 0; i < this.elitePool.length; i++) {
+      const mesh = this.elitePool[i]!;
+      if (!mesh.visible) continue;
+      const hit = mesh.userData.animHit;
+      actors.push({
+        object: mesh,
+        hit: typeof hit === 'number' ? hit : 0,
+        seed: 1.1 + i * 0.83,
+      });
+    }
+    for (let i = 0; i < this.bossPool.length; i++) {
+      const mesh = this.bossPool[i]!;
+      if (!mesh.visible) continue;
+      const hit = mesh.userData.animHit;
+      const phase = mesh.userData.animPhase;
+      actors.push({
+        object: mesh,
+        hit: typeof hit === 'number' ? hit : 0,
+        phase: phase === 1 || phase === 2 || phase === 3 ? phase : 1,
+        seed: 4.2 + i * 1.17,
+      });
+    }
+    syncAnimations(this.animGame, dt, {
+      actors,
+      hordes: [
+        { mesh: this.gruntMesh, seed: 0.4 },
+        { mesh: this.runnerMesh, rate: 1.35, seed: 2.6 },
+      ],
+    });
   }
 
   render(dt: number, menuTime: number): void {
+    if (!this.menuMode) this.weaponVfx.update(dt);
+    this.applyAnimations(dt);
     if (this.menuMode) {
       this.menuAngle += dt * 0.12;
       this.menuOrbit.rotation.y = this.menuAngle;
@@ -509,10 +1167,20 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.clearDynamicMeshes();
     this.renderer.dispose();
     this.enemyGeom.dispose();
+    this.gruntMesh.geometry.dispose();
+    this.runnerMesh.geometry.dispose();
+    (this.gruntMesh.material as THREE.Material).dispose();
+    (this.runnerMesh.material as THREE.Material).dispose();
+    this.gruntMesh.dispose();
+    this.runnerMesh.dispose();
+    this.chainGeom.dispose();
+    (this.chainLine.material as THREE.Material).dispose();
+    this.weaponVfx.dispose();
     this.gemGeom.dispose();
-    this.bulletGeom.dispose();
     this.hazardGeom.dispose();
   }
 }

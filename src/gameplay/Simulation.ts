@@ -1,7 +1,7 @@
 // 从 dist/game.js 移植的纯战斗模拟：二维世界坐标，数值与原版一致。
 // 不绘制、不碰 DOM、不读写浏览器存储。结算只改内存中的存档对象。
 
-import { ENEMY_CAP_BY_QUALITY } from '../core/Config.js';
+import { ENEMY_CAP_BY_QUALITY, PARTICLE_CAP_BY_QUALITY } from '../core/Config.js';
 import { characters } from '../data/characters.js';
 import type { CharacterId } from '../data/characters.js';
 import { contracts } from '../data/contracts.js';
@@ -23,10 +23,29 @@ import type {
   Viewport,
   WeaponState,
 } from '../data/types.js';
+import {
+  BOSS_MIN_DIFFICULTY,
+  BOSS_PHASE2_HP_RATIO,
+  BOSS_PHASE2_SPEED_MUL,
+  BOSS_PHASE3_AURA_RADIUS,
+  BOSS_PHASE3_HP_RATIO,
+  BOSS_PHASE3_PULSE_DAMAGE,
+  BOSS_PHASE3_PULSE_INTERVAL_S,
+  BOSS_SPAWN_AFTER_S,
+  enemyDefs,
+  type BossPhase,
+} from '../data/enemies.js';
 import { weapons } from '../data/weapons.js';
 import type { WeaponId } from '../data/weapons.js';
 import { alloc, clearAllPools, free } from './pools.js';
 import type { PoolName } from './pools.js';
+
+/** 运行时 Boss 进化字段（Enemy 池对象上挂载） */
+export type SimulationEnemy = Enemy & {
+  phase?: BossPhase;
+  baseSpeed?: number;
+  phasePulse?: number;
+};
 
 export type {
   ApplyUpgradeResult,
@@ -181,6 +200,9 @@ export function createGame(selectedCharId: CharacterId, save: SaveData): GameSta
     links: new Set(),
     dead: false,
     phase: 'playing',
+    mapId: 'urban',
+    bossSpawn: BOSS_SPAWN_AFTER_S,
+    bossSpawned: false,
   };
   for (let i = 0; i < 7; i++) spawnEnemy(game, 'grunt', true, i);
   game.spawn = 0.2;
@@ -214,18 +236,17 @@ export function spawnEnemy(
   }
   const d = game.difficulty;
   const scale = 1 + Math.log1p(d - 1) * 0.55;
+  const def = enemyDefs[type];
+  const speedScale = 1 + Math.log1p(d - 1) * (type === 'boss' ? 0.02 : 0.04);
   const enemy = alloc('enemies', {
     x,
     y,
     type,
-    hp: (type === 'elite' ? 190 : type === 'runner' ? 18 : 32) * scale,
+    hp: def.baseHp * scale,
     maxHp: 0,
-    speed: (type === 'elite' ? 48 : type === 'runner' ? 108 : 58) * (1 + Math.log1p(d - 1) * 0.04),
-    radius: type === 'elite' ? 25 : type === 'runner' ? 10 : 14,
-    damage:
-      (type === 'elite' ? 24 : type === 'runner' ? 9 : 12) *
-      scale *
-      (0.45 + Math.min(0.55, game.t / 120)),
+    speed: def.baseSpeed * speedScale,
+    radius: def.radius,
+    damage: def.baseDamage * scale * (0.45 + Math.min(0.55, game.t / 120)),
     hit: 0,
     dead: false,
     axeHit: 0,
@@ -233,17 +254,47 @@ export function spawnEnemy(
     ky: 0,
   }) as Enemy;
   enemy.maxHp = enemy.hp;
+  if (type === 'boss') {
+    const b = enemy as SimulationEnemy;
+    b.phase = 1;
+    b.baseSpeed = enemy.speed;
+    b.phasePulse = 0;
+  }
   game.enemies.push(enemy);
   game.seenMonsters.add(type);
   return enemy;
 }
 
+export function syncBossEvolution(enemy: Enemy): void {
+  if (enemy.type !== 'boss' || enemy.dead) return;
+  const b = enemy as SimulationEnemy;
+  if (b.baseSpeed === undefined) b.baseSpeed = enemy.speed;
+  const ratio = enemy.hp / Math.max(1, enemy.maxHp);
+  let phase: BossPhase = 1;
+  if (ratio <= BOSS_PHASE3_HP_RATIO) phase = 3;
+  else if (ratio <= BOSS_PHASE2_HP_RATIO) phase = 2;
+  b.phase = phase;
+  enemy.speed = b.baseSpeed * (phase >= 2 ? BOSS_PHASE2_SPEED_MUL : 1);
+  if (b.phasePulse === undefined) b.phasePulse = 0;
+}
+
+function tickBossPhasePulse(game: GameState, enemy: Enemy, dist: number, dt: number, save: SaveData): void {
+  const b = enemy as SimulationEnemy;
+  if (b.phase !== 3) return;
+  b.phasePulse = (b.phasePulse ?? 0) + dt;
+  if (b.phasePulse < BOSS_PHASE3_PULSE_INTERVAL_S) return;
+  b.phasePulse = 0;
+  if (dist <= BOSS_PHASE3_AURA_RADIUS) hurt(game, BOSS_PHASE3_PULSE_DAMAGE, save);
+}
+
 function spawnParticle(game: GameState, save: SaveData, x: number, y: number, color: string, n = 5): void {
   const limit = save.settings.quality === 'low' ? 2 : save.settings.quality === 'high' ? 9 : 5;
+  const cap = PARTICLE_CAP_BY_QUALITY[save.settings.quality];
   for (let i = 0; i < Math.min(n, limit); i++) {
     const a = Math.random() * 6.28;
     const v = 30 + Math.random() * 90;
     const life = 0.25 + Math.random() * 0.35;
+    if (game.particles.length >= cap) continue;
     game.particles.push(
       alloc('particles', {
         x,
@@ -276,13 +327,17 @@ export function kill(game: GameState, enemy: Enemy, save: SaveData): void {
   if (game.dead || enemy.dead) return;
   enemy.dead = true;
   game.kills += 1;
+  const def = enemyDefs[enemy.type];
   game.gems.push({
     x: enemy.x,
     y: enemy.y,
-    value: enemy.type === 'elite' ? 25 : 1,
+    value: def.gemValue,
     life: 75,
   });
-  const dropChance = enemy.type === 'elite' ? 0.32 + Math.max(0, game.luck) * 0.08 : 0.018;
+  const dropChance =
+    enemy.type === 'elite' || enemy.type === 'boss'
+      ? def.eliteDropChance + Math.max(0, game.luck) * 0.08
+      : 0.018;
   if (Math.random() < dropChance) {
     game.drops.push({
       x: enemy.x,
@@ -291,8 +346,9 @@ export function kill(game: GameState, enemy: Enemy, save: SaveData): void {
       life: 35,
     });
   }
-  if (Math.random() < 0.1) game.coins += 1;
-  spawnParticle(game, save, enemy.x, enemy.y, enemy.type === 'elite' ? '#e4b573' : '#a5ce83', 7);
+  if (def.coinKill > 0) game.coins += def.coinKill;
+  else if (Math.random() < def.coinChance) game.coins += 1;
+  spawnParticle(game, save, enemy.x, enemy.y, def.particleColor, enemy.type === 'boss' ? 12 : 7);
   if (game.leech !== 0 && !game.dead) {
     game.hp = Math.min(game.maxHp, game.hp + game.leech);
     if (game.hp <= 0) {
@@ -309,6 +365,7 @@ export function damage(game: GameState, enemy: Enemy, amount: number, save: Save
   const crit = Math.random() < game.crit;
   enemy.hp -= amount * game.damage * (game.berserk > 0 ? 1.6 : 1) * (crit ? 2 : 1);
   enemy.hit = 0.08;
+  if (enemy.type === 'boss') syncBossEvolution(enemy);
   if (enemy.hp <= 0) kill(game, enemy, save);
 }
 
@@ -378,6 +435,7 @@ export function fire(game: GameState, id: WeaponId, weapon: WeaponState, save: S
       .slice(0, 3 + Math.floor(lv / 2) + (weapon.evolved ? 3 : 0));
     for (const enemy of targets) {
       damage(game, enemy, 27 * power, save);
+      if (game.particles.length >= PARTICLE_CAP_BY_QUALITY[save.settings.quality]) continue;
       game.particles.push(
         alloc('particles', {
           x: enemy.x,
@@ -476,7 +534,8 @@ export function pickup(game: GameState, drop: { type: DropType }, save: SaveData
       break;
     case 'bomb':
       for (const enemy of game.enemies) {
-        if (enemy.type === 'elite') damage(game, enemy, (enemy.maxHp * 0.6) / Math.max(0.01, game.damage), save);
+        if (enemy.type === 'elite' || enemy.type === 'boss')
+          damage(game, enemy, (enemy.maxHp * 0.6) / Math.max(0.01, game.damage), save);
         else kill(game, enemy, save);
       }
       break;
@@ -666,13 +725,19 @@ export function step(game: GameState, dt: number, input: StepInput, viewport: Vi
   game.y = ny;
 
   game.spawn -= dt;
-  let normal = game.enemies.filter((enemy) => enemy.type !== 'elite' && !enemy.dead).length;
+  let normal = game.enemies.filter(
+    (enemy) => enemy.type !== 'elite' && enemy.type !== 'boss' && !enemy.dead,
+  ).length;
   const elite = game.enemies.filter((enemy) => enemy.type === 'elite' && !enemy.dead).length;
   const cap = ENEMY_CAP_BY_QUALITY[save.settings.quality];
   game.reinforce = Math.max(0, (game.reinforce || 0) - dt);
   if (game.reinforce <= 0) {
     const nearby = game.enemies.filter(
-      (enemy) => !enemy.dead && enemy.type !== 'elite' && Math.hypot(enemy.x - game.x, enemy.y - game.y) < 320,
+      (enemy) =>
+        !enemy.dead &&
+        enemy.type !== 'elite' &&
+        enemy.type !== 'boss' &&
+        Math.hypot(enemy.x - game.x, enemy.y - game.y) < 320,
     ).length;
     if (nearby < 4) {
       const count = Math.min(8 - nearby, cap - normal);
@@ -697,6 +762,13 @@ export function step(game: GameState, dt: number, input: StepInput, viewport: Vi
   if (game.eliteSpawn <= 0) {
     if (elite < 5) spawnEnemy(game, 'elite', false, 0, viewport);
     game.eliteSpawn = Math.max(14, 35 - Math.log1p(game.difficulty) * 4);
+  }
+  if (!game.bossSpawned) {
+    game.bossSpawn = Math.max(0, (game.bossSpawn ?? BOSS_SPAWN_AFTER_S) - dt);
+    if (game.bossSpawn <= 0 && game.difficulty >= BOSS_MIN_DIFFICULTY) {
+      spawnEnemy(game, 'boss', false, 0, viewport);
+      game.bossSpawned = true;
+    }
   }
   game.hazardSpawn -= dt;
   if (game.hazardSpawn <= 0) {
@@ -760,6 +832,11 @@ export function step(game: GameState, dt: number, input: StepInput, viewport: Vi
     const x = game.x - enemy.x;
     const y = game.y - enemy.y;
     const dist = Math.hypot(x, y) || 1;
+    if (enemy.type === 'boss') {
+      syncBossEvolution(enemy);
+      tickBossPhasePulse(game, enemy, dist, dt, save);
+      if (game.dead) return;
+    }
     if (game.freeze <= 0) {
       let vx = x / dist;
       let vy = y / dist;
@@ -784,8 +861,10 @@ export function step(game: GameState, dt: number, input: StepInput, viewport: Vi
       enemy.ky = (enemy.ky || 0) * drag;
     }
     if (dist < enemy.radius + 12 && hurt(game, enemy.damage, save)) repelNearby(game);
-    if (dist > (enemy.type === 'elite' ? 2200 : despawnRange)) {
-      if (enemy.type === 'elite') game.gems.push({ x: enemy.x, y: enemy.y, value: 25, life: 75 });
+    if (dist > (enemy.type === 'elite' || enemy.type === 'boss' ? 2200 : despawnRange)) {
+      if (enemy.type === 'elite' || enemy.type === 'boss') {
+        game.gems.push({ x: enemy.x, y: enemy.y, value: enemyDefs[enemy.type].gemValue, life: 75 });
+      }
       enemy.dead = true;
     }
     if (game.dead) return;

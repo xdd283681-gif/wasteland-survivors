@@ -21,7 +21,7 @@
  .bottom-hud{left:15px;right:15px;bottom:14px}.xp-label{font-size:10px}#joystick{left:20px;bottom:52px}
  .overlay{padding:12px}.modal{width:100%;max-height:90vh;padding:18px}.modal-head{margin-bottom:14px}.modal-head h2{font-size:23px}.modal-head p{font-size:11px;line-height:1.5}
  .cards{grid-template-columns:1fr;gap:8px}.card{min-height:88px;padding:11px;display:grid;grid-template-columns:38px 1fr;grid-template-rows:auto auto auto;column-gap:10px}
- .card .symbol{grid-row:1 / 4;align-self:center;margin:0;font-size:25px}.card .rarity{font-size:9px}.card h3{font-size:15px;margin:3px 0}.card p{font-size:11px;line-height:1.5}
+ .card .symbol{grid-row:1 / 4;align-self:center;margin:0;font-size:25px}.card .weapon-thumb{grid-row:1 / 4;align-self:center;margin:0;width:38px;height:38px}.card .rarity{font-size:9px}.card h3{font-size:15px;margin:3px 0}.card p{font-size:11px;line-height:1.5}
  .modal-grid{grid-template-columns:1fr}.item{min-height:64px;padding:10px}.summary-stats{grid-template-columns:repeat(2,1fr)}.summary-stats strong{font-size:20px}.actions{flex-wrap:wrap}.actions button{min-height:44px}
 }
 
@@ -46,4 +46,146 @@ body.rotate-fallback .modal-grid{grid-template-columns:repeat(2,1fr)}body.rotate
 }
 .screen {
   z-index: 1;
+}
+
+/* Phase 6: EVOLUTION palette #171A19 #E77C35 */
+:root {
+  --void: #171a19;
+  --ember: #e77c35;
+}
+body {
+  background: var(--void);
+}
+#game {
+  background: #1a211f;
+}
+.home-wrap {
+  background: linear-gradient(
+    90deg,
+    rgba(23, 26, 25, 0.97) 0%,
+    rgba(23, 26, 25, 0.9) 40%,
+    rgba(23, 26, 25, 0.52) 72%,
+    rgba(23, 26, 25, 0.35) 100%
+  );
+}
+.home-main {
+  grid-template-columns: 1fr minmax(120px, 200px) minmax(280px, 370px);
+}
+.hero-block {
+  display: contents;
+}
+#menuCharPreview,
+#charPreview,
+.char-preview {
+  align-self: center;
+  justify-self: center;
+  width: min(180px, 100%);
+  min-height: clamp(220px, 32vh, 360px);
+  border: 1px solid rgba(231, 124, 53, 0.55);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(23, 26, 25, 0.15) 0%, rgba(231, 124, 53, 0.06) 100%);
+  box-shadow:
+    inset 0 0 40px rgba(231, 124, 53, 0.08),
+    0 0 48px rgba(231, 124, 53, 0.12);
+  pointer-events: none;
+}
+#menuCharPreview::after,
+.char-preview::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 50% 68%, rgba(231, 124, 53, 0.14), transparent 62%);
+}
+.hud-panel {
+  background: rgba(23, 26, 25, 0.82);
+  border-color: rgba(231, 124, 53, 0.42);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(231, 124, 53, 0.1);
+  backdrop-filter: blur(6px);
+}
+.hud-meta span:first-child {
+  color: var(--ember);
+}
+.health > div {
+  background: linear-gradient(90deg, var(--ember), #d8745b);
+}
+.run-coins {
+  border: 1px solid rgba(231, 124, 53, 0.25);
+}
+#minimap {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  width: 120px;
+  height: 120px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+#hud .hud-top {
+  left: 156px;
+}
+.card .weapon-thumb {
+  font-size: 0;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 12px;
+  border: 2px solid var(--ember);
+  border-radius: 6px;
+  background: linear-gradient(145deg, rgba(23, 26, 25, 0.92), rgba(38, 42, 40, 0.75));
+  box-shadow:
+    0 0 14px rgba(231, 124, 53, 0.28),
+    inset 0 0 12px rgba(231, 124, 53, 0.12);
+  position: relative;
+}
+.card .weapon-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(231, 124, 53, 0.45);
+  border-radius: 3px;
+  background: linear-gradient(160deg, rgba(231, 124, 53, 0.18), transparent 55%);
+}
+.card:hover .weapon-thumb {
+  border-color: #f09050;
+  box-shadow:
+    0 0 20px rgba(231, 124, 53, 0.45),
+    inset 0 0 14px rgba(231, 124, 53, 0.18);
+}
+@media (max-width: 800px) {
+  .home-main {
+    grid-template-columns: 1fr minmax(260px, 320px);
+  }
+  #menuCharPreview,
+  .char-preview {
+    display: none;
+  }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .home-main {
+    grid-template-columns: 1fr;
+  }
+  #hud .hud-top {
+    left: 10px;
+  }
+  #minimap {
+    top: auto;
+    bottom: 78px;
+    left: 15px;
+    width: 92px;
+    height: 92px;
+  }
+}
+body.rotate-fallback #hud .hud-top {
+  left: 156px;
+}
+body.rotate-fallback .card .weapon-thumb {
+  width: 38px;
+  height: 38px;
+  margin-bottom: 0;
 }

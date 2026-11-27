@@ -6,10 +6,13 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest",
+    "test": "vitest run",
     "test:logic": "vitest run tests/logic",
     "test:legacy": "node tests/game.test.cjs",
-    "test:all": "npm run test:logic && npm run test:legacy"
+    "test:all": "npm run test:logic && npm run test:legacy",
+    "assets:gen": "node scripts/generate-placeholder-glb.mjs",
+    "bench:sim": "node scripts/run-simulation-bench.mjs",
+    "bench:fps": "node scripts/fps-benchmark.mjs"
   },
   "dependencies": {
     "three": "^0.170.0"

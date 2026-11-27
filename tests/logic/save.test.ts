@@ -112,6 +112,14 @@ describe('validateSavePayload', () => {
       }),
     ).not.toThrow();
   });
+
+  it('accepts boss in seenMonsters', () => {
+    expect(() =>
+      validateSavePayload({
+        seenMonsters: ['grunt', 'boss'],
+      }),
+    ).not.toThrow();
+  });
 });
 
 describe('SaveManager', () => {
