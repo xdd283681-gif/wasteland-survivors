@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+    />
+    <meta name="theme-color" content="#111c1b" />
+    <title>荒野余烬 · 无尽生存</title>
+    <link rel="stylesheet" href="/src/styles/global.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+      <div id="vignette"></div>
+      <section id="home" class="screen">
+        <div class="home-wrap">
+          <header>
+            <div class="brand">
+              <span class="brand-mark">✳</span>
+              <span>ASHLANDS <small> / SURVIVORS</small></span>
+            </div>
+            <button class="icon-btn" id="openSettings" aria-label="设置">⚙</button>
+          </header>
+          <main class="home-main">
+            <div class="hero">
+              <div class="eyebrow"><span></span> 一场没有终点的旅程</div>
+              <h1>荒野<span>余烬</span></h1>
+              <div class="english">ENDLESS SURVIVORS <b>—</b> VOL. 01</div>
+              <p>
+                黑夜不会结束，但你可以变得更强。<br />在无尽的荒野中走位、收集、构筑，活下去。
+              </p>
+              <div class="hero-actions">
+                <button class="primary" id="start">开始无尽模式 <span>→</span></button>
+                <button class="secondary" id="openCodex">图鉴 <span>↗</span></button>
+                <button class="secondary" id="openShop">商店 <span>↗</span></button>
+              </div>
+              <div class="record">
+                <span>◷</span>
+                <div>
+                  <small>最长存活记录</small><strong id="best">00:00</strong>
+                </div>
+                <i></i>
+                <span>✦</span>
+                <div>
+                  <small>永久金币</small><strong id="coins">0</strong>
+                </div>
+              </div>
+            </div>
+            <aside class="select">
+              <div class="section-label">
+                <span>选择幸存者</span><small>SELECT SURVIVOR</small>
+              </div>
+              <div id="characters"></div>
+              <div class="control-tip">
+                <span>⌨</span>
+                <div>
+                  <b>移动就是一切</b
+                  ><small>WASD / 方向键移动 · 武器自动攻击</small>
+                </div>
+              </div>
+            </aside>
+          </main>
+          <footer>
+            <span>✧ &nbsp; 每一次倒下，都是下一次启程。</span>
+            <span
+              >进度保存在浏览器本地；无痕模式关闭标签或清理缓存会清除存档，无法恢复。</span
+            >
+          </footer>
+        </div>
+      </section>
+      <section id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="hud-panel">
+            <div class="hud-meta">
+              <span id="level">LV. 1</span><span id="difficulty">危险等级 1</span>
+            </div>
+            <div class="health"><div id="healthFill"></div></div>
+            <div class="health-text" id="healthText"></div>
+          </div>
+          <div class="clock">
+            <small>SURVIVAL TIME</small><strong id="timer">00:00</strong
+            ><span id="waveText">怪物持续涌入</span>
+          </div>
+          <div class="hud-right">
+            <button id="pauseBtn" class="icon-btn">Ⅱ</button>
+            <div class="run-coins">✦ <span id="runCoins">0</span></div>
+            <div id="weaponHud"></div>
+          </div>
+        </div>
+        <div class="bottom-hud">
+          <div class="xp-label">
+            <span>经验 / EXP</span><span id="xpText">0 / 10</span>
+          </div>
+          <div class="xp"><div id="xpFill"></div></div>
+        </div>
+        <div id="joystick" class="hidden"><div id="stick"></div></div>
+      </section>
+      <div id="modal" class="overlay hidden">
+        <div id="modalContent" class="modal"></div>
+      </div>
+      <div id="orientation" class="blocking hidden">
+        <div class="rotate">↻</div>
+        <h2>请将手机横置游玩本游戏</h2>
+        <p>横屏能让你看清更多危险。</p>
+      </div>
+      <div id="smallWindow" class="blocking hidden">
+        <h2>请放大浏览器窗口进行游戏</h2>
+      </div>
+      <div id="toast" class="toast hidden"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

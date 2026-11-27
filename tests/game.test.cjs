@@ -2,7 +2,10 @@
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const source = fs.readFileSync(__dirname + '/../dist/game.js', 'utf8');
+const legacy = __dirname + '/../public/legacy/game.js';
+const fallback = __dirname + '/../dist/game.js';
+const bundle = fs.existsSync(legacy) ? legacy : fallback;
+const source = fs.readFileSync(bundle, 'utf8');
 function harness(raw, opts={}) {
   const elements=new Map(), events={}, storage={value:raw}, alerts=[];
   const ctx=new Proxy({}, {get:(o,k)=>o[k]||(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
