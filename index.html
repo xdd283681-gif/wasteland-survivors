@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+    />
+    <meta name="theme-color" content="#141110" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>荒野余烬 · 无尽生存</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./assets/ui/warrior_portrait.png" />
+    <script type="module" crossorigin src="./assets/index-Bz7gxBbE.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three-Cr_q-UWR.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-DVM-zePF.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+      <div id="vignette"></div>
+      <section id="home" class="screen">
+        <div class="home-wrap">
+          <header>
+            <div class="brand">
+              <span class="brand-mark">◈</span>
+              <span>ASHLANDS <small>/ WASTELAND SURVIVORS</small></span>
+            </div>
+            <button class="icon-btn" id="openSettings" aria-label="设置" title="设置">⚙</button>
+          </header>
+          <main class="home-main">
+            <div class="hero-block">
+              <div class="hero">
+                <div class="eyebrow"><span></span> 废土末日 · 俯视角动作肉鸽</div>
+                <h1>荒野<span>余烬</span></h1>
+                <div class="english">ENDLESS SURVIVORS <b>//</b> 3D EDITION</div>
+                <p>
+                  黑夜不会结束，但你可以变得更强。<br />在废弃街区的尸潮围攻中走位、收集、进化武器，活到最后。
+                </p>
+                <div class="hero-actions">
+                  <button class="primary" id="start">开始无尽模式 <span>→</span></button>
+                  <button class="resume-btn hidden" id="resumeRun">继续上次对局 <span>↺</span></button>
+                  <button class="secondary" id="openCodex">图鉴 <span>↗</span></button>
+                  <button class="secondary" id="openShop">商店 <span>↗</span></button>
+                </div>
+                <div class="record">
+                  <div class="record-item">
+                    <span class="rec-ico">◷</span>
+                    <div>
+                      <small>最长存活记录</small><strong id="best">00:00</strong>
+                    </div>
+                  </div>
+                  <i></i>
+                  <div class="record-item">
+                    <span class="rec-ico">✦</span>
+                    <div>
+                      <small>永久金币</small><strong id="coins">0</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="menuCharPreview" class="char-preview" aria-hidden="true"></div>
+            </div>
+            <aside class="select">
+              <div class="section-label">
+                <span>选择幸存者</span><small>SELECT SURVIVOR</small>
+              </div>
+              <div id="characters"></div>
+              <div class="control-tip">
+                <span class="tip-badge">WASD</span>
+                <div>
+                  <b>移动即走位 · 全自动火力</b>
+                  <small>方向键 / 摇杆移动 · 升级支持数字键 1 / 2 / 3 快选</small>
+                </div>
+              </div>
+            </aside>
+          </main>
+          <footer>
+            <span>✧ &nbsp; 每一次倒下，都是下一次启程。</span>
+            <span>进度自动保存在本地浏览器；可在设置中导出或恢复存档备份。</span>
+          </footer>
+        </div>
+      </section>
+      <section id="hud" class="hidden">
+        <div class="radar-frame">
+          <canvas id="minimap" width="120" height="120" aria-label="战术雷达"></canvas>
+          <span class="radar-n">N</span>
+        </div>
+        <div class="hud-top">
+          <div class="hud-panel">
+            <div class="hud-avatar" id="hudAvatar"></div>
+            <div class="hud-stats">
+              <div class="hud-meta">
+                <span id="level">LV. 1</span>
+                <span id="difficulty">危险等级 1</span>
+                <span id="killCount" class="hud-kills">击杀 0</span>
+              </div>
+              <div class="health"><div id="healthFill"></div></div>
+              <div class="health-text" id="healthText"></div>
+            </div>
+          </div>
+          <div class="clock">
+            <small>SURVIVAL TIME</small>
+            <strong id="timer">00:00</strong>
+            <span id="waveText">怪物持续涌入</span>
+          </div>
+          <div class="hud-right">
+            <div class="hud-right-bar">
+              <div class="run-coins"><span class="coin-star">✦</span><span id="runCoins">0</span></div>
+              <button id="pauseBtn" class="icon-btn" aria-label="暂停" title="暂停 (Esc)">Ⅱ</button>
+            </div>
+            <div id="weaponHud"></div>
+          </div>
+        </div>
+        <div id="buffBar" class="buff-bar"></div>
+        <div class="bottom-hud">
+          <div class="xp-label">
+            <span>经验 / EXP</span><span id="xpText">0 / 10</span>
+          </div>
+          <div class="xp"><div id="xpFill"></div></div>
+        </div>
+        <div id="joystick" class="hidden"><div id="stick"></div></div>
+      </section>
+      <div id="modal" class="overlay hidden">
+        <div id="modalContent" class="modal"></div>
+      </div>
+      <div id="orientation" class="blocking hidden">
+        <div class="rotate">↻</div>
+        <h2>请将手机横置游玩本游戏</h2>
+        <p>横屏能让你看清更多危险。</p>
+      </div>
+      <div id="smallWindow" class="blocking hidden">
+        <h2>请放大浏览器窗口进行游戏</h2>
+      </div>
+      <div id="toast" class="toast hidden"></div>
+    </div>
+  </body>
+</html>
