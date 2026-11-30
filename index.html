@@ -18,9 +18,9 @@
     <link rel="preload" as="image" href="./assets/ui/mage_portrait.png" />
     <link rel="preload" as="image" href="./assets/ui/ranger_portrait.png" />
     <link rel="preload" as="fetch" crossorigin="anonymous" href="./assets/models/characters/warrior.glb" />
-    <script type="module" crossorigin src="./assets/index-BFsRSdib.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/three-XF_s81iE.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-DInB5kpf.css">
+    <script type="module" crossorigin src="./assets/index-ipGrtUYR.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three-ClKvknyf.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-CjihGC24.css">
   </head>
   <body>
     <div id="app">
@@ -79,7 +79,7 @@
                 <span class="tip-badge">WASD</span>
                 <div>
                   <b>移动即走位 · 全自动火力</b>
-                  <small>方向键 / 摇杆移动 · 升级支持数字键 1 / 2 / 3 快选</small>
+                  <small>空格 / Shift 闪避冲刺 · 升级支持数字键 1 / 2 / 3 快选</small>
                 </div>
               </div>
             </aside>
@@ -119,6 +119,7 @@
               <button id="pauseBtn" class="icon-btn" aria-label="暂停" title="暂停 (Esc)">Ⅱ</button>
             </div>
             <div id="weaponHud"></div>
+            <div id="passiveHud"></div>
           </div>
         </div>
         <div id="buffBar" class="buff-bar"></div>
@@ -128,6 +129,11 @@
           </div>
           <div class="xp"><div id="xpFill"></div></div>
         </div>
+        <div id="dashHud" class="dash-hud ready">
+          <span class="dash-label">SPACE 冲刺</span>
+          <div class="dash-track"><i id="dashFill"></i></div>
+        </div>
+        <button id="dashBtn" class="dash-btn hidden" aria-label="战术冲刺"><span>冲刺</span><i id="dashBtnFill"></i></button>
         <div id="joyZone" class="joy-zone hidden"></div>
         <div id="joystick" class="hidden"><div id="stick"></div></div>
       </section>
